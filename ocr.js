@@ -4,12 +4,26 @@ const HIGH=CDN+'@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz';
 const LOCAL=new URL('./',import.meta.url);
 export const OCR_MODEL_CACHE='word-buddy-ocr-model-v4';
 const accurateFile=new URL('accurate/eng.traineddata.gz',LOCAL).href;
-let libPromise,downloadPromise;
+let libPromise,downloadPromise,lastFailure=0;
 function timeout(p,ms,label){let t;return Promise.race([p,new Promise((_,reject)=>{t=setTimeout(()=>reject(Error(label)),ms);})]).finally(()=>clearTimeout(t));}
+async function waitForController(){
+ const sw=navigator.serviceWorker;
+ if(!sw)return false;
+ if(sw.controller)return true;
+ return new Promise(resolve=>{
+  const done=()=>{clearTimeout(timer);sw.removeEventListener('controllerchange',changed);resolve(!!sw.controller);};
+  const changed=()=>{if(sw.controller)done();};
+  const timer=setTimeout(done,2500);
+  sw.addEventListener('controllerchange',changed);
+  if(sw.controller)done();
+ });
+}
 export async function prepareAccurate(){
- if(!('caches'in window)||!navigator.serviceWorker?.controller)return false;
+ if(!('caches'in window)||!navigator.serviceWorker)return false;
  if(downloadPromise)return downloadPromise;
+ if(lastFailure&&Date.now()-lastFailure<60000)return false;
  downloadPromise=(async()=>{try{
+  if(!await waitForController())return false;
   const cache=await caches.open(OCR_MODEL_CACHE);
   if(await cache.match(accurateFile))return true;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
@@ -20,11 +34,11 @@ export async function prepareAccurate(){
    if(bytes.byteLength<100000||new Uint8Array(bytes)[0]!==31||new Uint8Array(bytes)[1]!==139)throw Error('Invalid language file');
    await cache.put(accurateFile,new Response(bytes,{headers:{'Content-Type':'application/octet-stream'}}));return true;
   }finally{clearTimeout(timer);}
- }catch{return false;}})();
+ }catch{lastFailure=Date.now();return false;}})();
  try{return await downloadPromise;}finally{downloadPromise=null;}
 }
 async function hasAccurate(){
- try{if(!navigator.serviceWorker?.controller||!await (await caches.open(OCR_MODEL_CACHE)).match(accurateFile))return false;const r=await timeout(fetch(accurateFile,{cache:'no-store'}),3000,'Reader not ready');const ok=r.ok&&r.headers.get('content-type')==='application/octet-stream';await r.body?.cancel();return ok;}catch{return false;}
+ try{if(!await prepareAccurate())return false;const r=await timeout(fetch(accurateFile,{cache:'no-store'}),3000,'Reader not ready');const ok=r.ok&&r.headers.get('content-type')==='application/octet-stream';r.body?.cancel().catch(()=>{});return ok;}catch{return false;}
 }
 async function loadOCR(){
  if(window.Tesseract?.createWorker)return window.Tesseract;
@@ -72,21 +86,31 @@ function cropAndEnhance(img,enhance=true,detect=true){
  return {c,offset:{x,y}};
 }
 export async function recognizePhoto(img,{diagnostic=()=>{},alive=()=>true}={}){
- let worker,accurate=await hasAccurate();
- try{
-  try{worker=await makeWorker(accurate,diagnostic);}catch(e){if(!accurate)throw e;diagnostic('Accurate model unavailable; using bundled model');accurate=false;worker=await makeWorker(false,diagnostic);}
-  if(!alive())return null;
-  const run=async(input,psm)=>{
-   await worker.setParameters({tessedit_pageseg_mode:String(psm),preserve_interword_spaces:'0'});
-   const result=await timeout(worker.recognize(input.c,{}, {blocks:true,text:true}),45000,'Text recognition took too long');
-   return parseBlocks(result.data.blocks,input.offset);
-  };
-  let best=await run(cropAndEnhance(img,true,true),6);
-  if(alive()&&(best.accepted<12||best.accepted/Math.max(best.total,1)<.80||best.meanConfidence<82)){
-   diagnostic('Trying a second reading pass');
-   const next=await run(cropAndEnhance(img,false,false),3);
-   if(next.score>best.score)best=next;
-  }
-  return {...best,accurate};
- }finally{if(worker)await worker.terminate().catch(()=>{});}
+ const accurate=await hasAccurate();
+ if(!alive())return null;
+ for(const useAccurate of accurate?[true,false]:[false]){
+  let worker;
+  try{
+   worker=await makeWorker(useAccurate,diagnostic);
+   if(!alive())return null;
+   const run=async(input,psm)=>{
+    try{
+     await worker.setParameters({tessedit_pageseg_mode:String(psm),preserve_interword_spaces:'0'});
+     const result=await timeout(worker.recognize(input.c,{}, {blocks:true,text:true}),45000,'Text recognition took too long');
+     return parseBlocks(result.data.blocks,input.offset);
+    }finally{input.c.width=input.c.height=0;}
+   };
+   let best=await run(cropAndEnhance(img,true,true),6);
+   if(alive()&&(best.accepted<12||best.accepted/Math.max(best.total,1)<.80||best.meanConfidence<82)){
+    diagnostic('Trying a second reading pass');
+    const next=await run(cropAndEnhance(img,false,false),3);
+    if(next.score>best.score)best=next;
+   }
+   return {...best,accurate:useAccurate};
+  }catch(e){
+   if(!useAccurate)throw e;
+   if(!alive())return null;
+   diagnostic('Accurate reader unavailable; using bundled reader');
+  }finally{if(worker)await worker.terminate().catch(()=>{});}
+ }
 }
