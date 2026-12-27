@@ -97,14 +97,15 @@ export async function recognizePhoto(img,{diagnostic=()=>{},alive=()=>true}={}){
     try{
      await worker.setParameters({tessedit_pageseg_mode:String(psm),preserve_interword_spaces:'0'});
      const result=await timeout(worker.recognize(input.c,{}, {blocks:true,text:true}),45000,'Text recognition took too long');
-     return parseBlocks(result.data.blocks,input.offset);
+     return {...parseBlocks(result.data.blocks,input.offset),rawText:result.data.text||""};
     }finally{input.c.width=input.c.height=0;}
    };
    let best=await run(cropAndEnhance(img,true,true),6);
    if(alive()&&(best.accepted<12||best.accepted/Math.max(best.total,1)<.80||best.meanConfidence<82)){
     diagnostic('Trying a second reading pass');
     const next=await run(cropAndEnhance(img,false,false),3);
-    if(next.score>best.score)best=next;
+    const rawText=best.rawText+"\n"+next.rawText;
+    if(next.score>best.score)best=next;best.rawText=rawText;
    }
    return {...best,accurate:useAccurate};
   }catch(e){

@@ -1,7 +1,7 @@
-const CACHE='word-buddy-shell-cloud2',MODEL='word-buddy-ocr-model-v4';
-const FILES=['./','./index.html','./style.css?v=cloud2','./app.js?v=cloud2','./core.js','./ocr.js?v=cloud2','./dictionary.js','./guard.js','./eng.traineddata.gz','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./favicon.png','./icon-maskable-512.png'];
+const CACHE='word-buddy-shell-cloud3',MODEL='word-buddy-ocr-model-v4';
+const FILES=['./','./index.html','./style.css?v=cloud3','./app.js?v=cloud3','./core.js','./ocr.js?v=cloud3','./dictionary.js','./guard.js?v=cloud3','./eng.traineddata.gz','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png','./favicon.png','./icon-maskable-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k==='word-buddy-shell-cloud1').map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>['word-buddy-shell-cloud1','word-buddy-shell-cloud2'].includes(k)).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
  const u=new URL(e.request.url);
  if(e.request.method!=='GET'||u.origin!==self.location.origin||!u.href.startsWith(self.registration.scope))return;
